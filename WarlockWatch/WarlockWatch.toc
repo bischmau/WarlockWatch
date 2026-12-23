@@ -4,7 +4,7 @@
 ## Category: Warlock
 ## Category-enUS: Warlock
 ## IconTexture: Interface\Icons\Spell_Shadow_RagingScream
-## Version: 0.1.8
+## Version: 0.1.10
 ## SavedVariablesPerCharacter: WarlockWatchDB
 
 WarlockWatch.lua

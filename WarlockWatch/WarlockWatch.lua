@@ -62,10 +62,14 @@ local function auraStatus()
     return active, protected
 end
 
-local function createReminder(title, texture, combatKey, mountedKey, soundKey, sizeKey, xKey, yKey, condition, announce)
+local function createReminder(title, texture, combatKey, mountedKey, soundKey, sizeKey, xKey, yKey, condition, announce, alertSpell)
     local reminder = {}
     local preview, dismissed, wanted, reason
-    local hud = CreateFrame("Frame", nil, UIParent)
+    local hud = CreateFrame("Button", nil, UIParent, "InsecureActionButtonTemplate")
+    hud:RegisterForClicks("LeftButtonUp")
+    hud:SetAttribute("useOnKeyDown", false)
+    hud:SetAttribute("type1", "spell")
+    hud:SetAttribute("unit", "player")
     hud:SetFrameStrata("HIGH")
     hud:SetClampedToScreen(true)
     hud:SetMovable(true)
@@ -192,8 +196,19 @@ local function createReminder(title, texture, combatKey, mountedKey, soundKey, s
         if x and y and cx and cy then db[xKey], db[yKey] = x - cx, y - cy end
         reminder.Place()
     end)
+    local function getAlertSpell()
+        if alertSpell and not Watch.moving and not preview and wanted and not dismissed then
+            return alertSpell(wanted)
+        end
+    end
+
+    hud:SetScript("PreClick", function(self)
+        if not InCombatLockdown() then
+            self:SetAttribute("spell", getAlertSpell())
+        end
+    end)
     hud:SetScript("OnMouseUp", function(_, button)
-        if Watch.moving or button ~= "LeftButton" then return end
+        if Watch.moving or button ~= "RightButton" then return end
         if preview then preview = nil else dismissed = true end
         render()
     end)
@@ -201,6 +216,10 @@ local function createReminder(title, texture, combatKey, mountedKey, soundKey, s
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(title)
         GameTooltip:AddLine(Watch.moving and "Drag to move." or preview and "Test alert." or reason, 1, 1, 1)
+        if not Watch.moving then
+            if not InCombatLockdown() and getAlertSpell() then GameTooltip:AddLine("LMB: Cast spell") end
+            GameTooltip:AddLine("RMB: Dismiss alert")
+        end
         GameTooltip:Show()
     end)
     hud:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -308,10 +327,33 @@ local function petCondition(previous)
     return false
 end
 
+local function knownSpell(id)
+    local known = C_SpellBook.IsSpellKnown(id)
+    return not secret(known) and known
+end
+
+local function skinAlertSpell()
+    if knownSpell(696) then return 696 end
+    if knownSpell(687) then return 687 end
+end
+
+local function petAlertSpell(status)
+    if status ~= "missing" and status ~= "dead" then return end
+    local onlySummon, multipleSummons
+    for _, spell in ipairs(summonSpells) do
+        if knownSpell(spell) then
+            if spell == db.lastSummon then return spell end
+            if onlySummon then multipleSummons = true end
+            onlySummon = spell
+        end
+    end
+    if not multipleSummons then return onlySummon end
+end
+
 local skinReminder = createReminder("Demon Skin", Watch.icon,
-    "combatOnly", "hideMounted", "sound", "iconSize", "x", "y", skinCondition)
+    "combatOnly", "hideMounted", "sound", "iconSize", "x", "y", skinCondition, nil, skinAlertSpell)
 local petReminder = createReminder("Pet", "Interface\\Icons\\Spell_Shadow_SummonImp",
-    "petCombatOnly", "petHideMounted", "petSound", "petIconSize", "petX", "petY", petCondition, announcePet)
+    "petCombatOnly", "petHideMounted", "petSound", "petIconSize", "petX", "petY", petCondition, announcePet, petAlertSpell)
 Watch.skinReminder, Watch.petReminder = skinReminder, petReminder
 
 local function updateSkinReminder()
@@ -434,6 +476,14 @@ events:SetScript("OnEvent", function(self, event, unit, arg2, spellID)
         end
         return
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if not secret(spellID) then
+            for _, spell in ipairs(summonSpells) do
+                if spellID == spell then
+                    db.lastSummon = spell
+                    break
+                end
+            end
+        end
         if not secret(spellID) and (skin[spellID] or armor[spellID]) and UnitAffectingCombat("player") then
             combatArmorCast = spellID
             updateSkinReminder()
